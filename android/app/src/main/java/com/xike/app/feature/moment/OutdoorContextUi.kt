@@ -513,39 +513,22 @@ internal fun OutdoorContextSheet(
                     .padding(bottom = XikeSheetBottomPadding),
             verticalArrangement = Arrangement.spacedBy(XikeDialogContentGap),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text =
-                        if (isBackdated) {
-                            tr("当时地点", "Place for this moment")
-                        } else {
-                            localizedText("此刻窗外")
-                        },
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier =
-                        Modifier.weight(1f).clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            if (taps.tap(SystemClock.elapsedRealtime())) showAmapConfig = true
-                        },
-                )
-                IconButton(
-                    onClick = {
-                        searchJob?.cancel()
-                        onDismiss()
+            Text(
+                text =
+                    if (isBackdated) {
+                        tr("当时地点", "Place for this moment")
+                    } else {
+                        localizedText("此刻窗外")
                     },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.Close,
-                        contentDescription = tr("关闭", "Close"),
-                    )
-                }
-            }
+                style = MaterialTheme.typography.titleLarge,
+                modifier =
+                    Modifier.fillMaxWidth().clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (taps.tap(SystemClock.elapsedRealtime())) showAmapConfig = true
+                    },
+            )
 
             if (snapshot != null) {
                 OutdoorSnapshotDetailsCard(
