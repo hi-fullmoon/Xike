@@ -188,6 +188,25 @@ struct JournalAudio: Codable, Equatable {
     var fileName: String
     var durationMillis: Int64
     var mimeType = "audio/mp4"
+
+    init(fileName: String, durationMillis: Int64, mimeType: String = "audio/mp4") {
+        self.fileName = fileName
+        self.durationMillis = durationMillis
+        self.mimeType = mimeType
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case fileName, durationMillis, mimeType
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        fileName = try values.decode(String.self, forKey: .fileName)
+        durationMillis = try values.decode(Int64.self, forKey: .durationMillis)
+        let decodedMime = try values.decodeIfPresent(String.self, forKey: .mimeType)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        mimeType = decodedMime?.isEmpty == false ? decodedMime! : "audio/mp4"
+    }
 }
 
 struct JournalVideo: Codable, Equatable {
@@ -200,23 +219,79 @@ struct JournalVideo: Codable, Equatable {
 
 struct OutdoorSnapshot: Codable, Equatable {
     var placeName: String
-    var temperatureCelsius: Double
-    var weatherCode: Int
+    var temperatureCelsius: Double? = nil
+    var weatherCode: Int? = nil
     var capturedAt: Int64
-    var source = "Open-Meteo"
+    var source: String? = "Open-Meteo"
     var fullPlaceName: String?
     var locationSource: String?
+
+    var hasWeather: Bool { temperatureCelsius != nil && weatherCode != nil }
+
+    init(placeName: String, temperatureCelsius: Double? = nil, weatherCode: Int? = nil,
+         capturedAt: Int64, source: String? = "Open-Meteo", fullPlaceName: String? = nil,
+         locationSource: String? = nil) {
+        self.placeName = placeName
+        self.temperatureCelsius = temperatureCelsius
+        self.weatherCode = weatherCode
+        self.capturedAt = capturedAt
+        self.source = source
+        self.fullPlaceName = fullPlaceName
+        self.locationSource = locationSource
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case placeName, temperatureCelsius, weatherCode, capturedAt, source, fullPlaceName, locationSource
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        placeName = try values.decode(String.self, forKey: .placeName)
+        temperatureCelsius = try values.decodeIfPresent(Double.self, forKey: .temperatureCelsius)
+        weatherCode = try values.decodeIfPresent(Int.self, forKey: .weatherCode)
+        capturedAt = try values.decode(Int64.self, forKey: .capturedAt)
+        if temperatureCelsius != nil || weatherCode != nil {
+            source = try values.decodeIfPresent(String.self, forKey: .source) ?? "Open-Meteo"
+        } else {
+            source = nil
+        }
+        fullPlaceName = try values.decodeIfPresent(String.self, forKey: .fullPlaceName)
+        locationSource = try values.decodeIfPresent(String.self, forKey: .locationSource)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(placeName, forKey: .placeName)
+        if let temperatureCelsius, let weatherCode {
+            try values.encode(temperatureCelsius, forKey: .temperatureCelsius)
+            try values.encode(weatherCode, forKey: .weatherCode)
+        }
+        try values.encode(capturedAt, forKey: .capturedAt)
+        try values.encodeIfPresent(source, forKey: .source)
+        try values.encodeIfPresent(fullPlaceName, forKey: .fullPlaceName)
+        try values.encodeIfPresent(locationSource, forKey: .locationSource)
+    }
 
     var normalized: Self? {
         var item = self
         item.placeName = String(placeName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512))
-        item.source = String(source.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !item.placeName.isEmpty, capturedAt > 0 else { return nil }
         item.fullPlaceName = fullPlaceName
             .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512)) }
             .flatMap { $0.isEmpty ? nil : $0 }
         if let source = locationSource, !["amap", "system", "manual"].contains(source) { item.locationSource = nil }
-        return !item.placeName.isEmpty && !item.source.isEmpty && (-100...70).contains(temperatureCelsius)
-            && (0...99).contains(weatherCode) && capturedAt > 0 ? item : nil
+        if item.temperatureCelsius == nil && item.weatherCode == nil {
+            item.source = nil
+            return item
+        }
+        guard let temp = item.temperatureCelsius, let code = item.weatherCode,
+              temp.isFinite, (-100...70).contains(temp), (0...99).contains(code) else { return nil }
+        let normalizedSource = source
+            .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        guard let normalizedSource else { return nil }
+        item.source = normalizedSource
+        return item
     }
 }
 
@@ -341,6 +416,7 @@ struct JournalDraft: Codable, Equatable, Identifiable {
         guard let mood else { return nil }
         let recorded = date ?? .now
         let retainedWeather = outdoor.flatMap { snapshot in
+            if !snapshot.hasWeather { return snapshot }
             let sourceDate = original?.date ?? Date(timeIntervalSince1970: Double(snapshot.capturedAt) / 1_000)
             return Calendar.xike.isDate(sourceDate, inSameDayAs: recorded) ? snapshot : nil
         }

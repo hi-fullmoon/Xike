@@ -421,7 +421,10 @@ struct JournalDetail: View {
                 if let weather = record.outdoor {
                     XikeCard {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("\(weather.placeName) · \(Int(weather.temperatureCelsius.rounded()))°", systemImage: weather.weatherIcon)
+                            let heading = weather.temperatureCelsius.flatMap { temp in
+                                weather.weatherCode != nil ? "\(weather.placeName) · \(Int(temp.rounded()))°" : nil
+                            } ?? weather.placeName
+                            Label(heading, systemImage: weather.weatherIcon)
                                 .font(.headline)
                             if let full = weather.fullPlaceName, full != weather.placeName { Text(full).font(.footnote) }
                             let location = switch weather.locationSource {
@@ -430,8 +433,11 @@ struct JournalDetail: View {
                             case "manual": language.text("手动选择", "Manually selected")
                             default: ""
                             }
-                            Text([location, weather.source].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(palette.muted)
+                            let attribution = [location, weather.source ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !attribution.isEmpty {
+                                Text(attribution)
+                                    .font(.caption).foregroundStyle(palette.muted)
+                            }
                         }
                     }
                 }

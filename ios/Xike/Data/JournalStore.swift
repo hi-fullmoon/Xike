@@ -192,11 +192,13 @@ actor JournalStore {
             try migrateSearchIndex(db)
             let temporary = folder.appending(path: "Capture", directoryHint: .isDirectory)
             let staging = folder.appending(path: "Restore", directoryHint: .isDirectory)
-            for url in [temporary, staging] where FileManager.default.fileExists(atPath: url.path) {
+            let exports = folder.appending(path: "BackupExport", directoryHint: .isDirectory)
+            for url in [temporary, staging, exports] where FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.removeItem(at: url)
             }
             try SecureDirectory.make(temporary, protection: .complete)
             try SecureDirectory.make(staging)
+            try SecureDirectory.make(exports)
             database = db
             media = MediaDirectory(root: mediaFolder, key: mediaKey)
             root = folder
@@ -417,9 +419,10 @@ actor JournalStore {
 
     func export(password: String?, language: XikeLanguage, verify: Bool = false) throws -> URL {
         let _ = try open()
-        let base = try requireRoot().appending(path: "Capture")
-        let protection: FileProtectionType = password == nil ? .complete : .completeUntilFirstUserAuthentication
-        let folder = try SecureDirectory.temporary(under: base, protection: protection)
+        // Keep export staging readable across locked-screen background verification and copy;
+        // callers remove this temporary directory immediately after transfer or failure.
+        let base = try requireRoot().appending(path: "BackupExport")
+        let folder = try SecureDirectory.temporary(under: base, protection: .completeUntilFirstUserAuthentication)
         let url = folder.appending(path: password == nil ? "Xike.zip" : "Xike.xike")
         do {
             try JournalBackup.write(contents(requireDatabase()), media: requireMedia(), destination: url,
@@ -758,8 +761,14 @@ actor JournalStore {
                             video.durationMillis, video.sizeBytes, video.mimeType] as [Any])
         } else { payload.append(NSNull()) }
         if let weather = record.outdoor {
-            var row: [Any] = [weather.placeName, weather.temperatureCelsius, weather.weatherCode, weather.capturedAt,
-                              weather.source, weather.fullPlaceName.map { $0 as Any } ?? NSNull()]
+            var row: [Any] = [
+                weather.placeName,
+                weather.temperatureCelsius.map { $0 as Any } ?? NSNull(),
+                weather.weatherCode.map { $0 as Any } ?? NSNull(),
+                weather.capturedAt,
+                weather.source.map { $0 as Any } ?? NSNull(),
+                weather.fullPlaceName.map { $0 as Any } ?? NSNull(),
+            ]
             if let source = weather.locationSource { row.append(source) }
             payload.append(row)
         } else { payload.append(NSNull()) }

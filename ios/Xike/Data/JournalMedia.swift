@@ -110,6 +110,7 @@ enum JournalMedia {
             duration = try media.reader(video.fileName).matroskaDuration()
         } else {
             let playback = try EncryptedPlaybackAsset(video.fileName, in: media)
+            defer { _ = playback }
             duration = try await durationMillis(playback.asset)
         }
         guard abs(duration - video.durationMillis) <= 1_000 else { throw JournalError.invalidBackup }

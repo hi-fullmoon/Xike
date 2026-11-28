@@ -149,7 +149,8 @@ final class OneTimeLocation: NSObject, @preconcurrency CLLocationManagerDelegate
 
 extension OutdoorSnapshot {
     func condition(_ language: XikeLanguage) -> String {
-        switch weatherCode {
+        guard let weatherCode else { return "" }
+        return switch weatherCode {
         case 0: language.text("晴", "Clear")
         case 1, 2, 3: language.text("多云", "Cloudy")
         case 45, 48: language.text("雾", "Fog")
@@ -162,7 +163,8 @@ extension OutdoorSnapshot {
     }
 
     var weatherIcon: String {
-        switch weatherCode {
+        guard let weatherCode else { return "mappin.and.ellipse" }
+        return switch weatherCode {
         case 0: "sun.max"
         case 45, 48: "cloud.fog"
         case 51...67, 80...82: "cloud.rain"

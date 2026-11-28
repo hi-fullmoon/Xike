@@ -330,8 +330,10 @@ struct JournalComposer: View {
             XikeCard {
                 HStack(spacing: 12) {
                     Group {
-                        if let weather = draft.outdoor {
-                            WeatherArtwork(weatherCode: weather.weatherCode, fallbackSymbol: weather.weatherIcon, size: 22)
+                        if let weather = draft.outdoor, let code = weather.weatherCode {
+                            WeatherArtwork(weatherCode: code, fallbackSymbol: weather.weatherIcon, size: 22)
+                        } else if let weather = draft.outdoor {
+                            Image(systemName: weather.weatherIcon).foregroundStyle(palette.primary)
                         } else {
                             WeatherArtwork(weatherCode: 1, fallbackSymbol: "cloud.sun", size: 22)
                         }
@@ -340,7 +342,11 @@ struct JournalComposer: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(draft.outdoor?.placeName ?? language.text("地点和天气", "Location and weather")).font(.subheadline.weight(.medium))
                         if let weather = draft.outdoor {
-                            Text("\(Int(weather.temperatureCelsius.rounded()))° · \(weather.condition(language))").font(.footnote)
+                            if let temperature = weather.temperatureCelsius, weather.weatherCode != nil {
+                                Text("\(Int(temperature.rounded()))° · \(weather.condition(language))").font(.footnote)
+                            } else {
+                                Text(weather.fullPlaceName ?? language.text("仅记录地点", "Place only")).font(.footnote)
+                            }
                         } else { Text(language.text("地点与天气 · 可选", "Place and weather · Optional")).font(.footnote) }
                     }.foregroundStyle(palette.muted)
                     Spacer()

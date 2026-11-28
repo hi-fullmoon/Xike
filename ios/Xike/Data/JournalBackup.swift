@@ -334,7 +334,12 @@ enum JournalBackup {
             let video = record.video.map {
                 "<video controls preload=\"none\" poster=\"videos/\(link($0.coverFileName))\" src=\"videos/\(link($0.fileName))\"></video><a href=\"videos/\(link($0.fileName))\">\(escape(language.text("打开原文件", "Open original")))</a>"
             } ?? ""
-            let outdoor = record.outdoor.map { "<p>\(escape($0.placeName)) · \(Int($0.temperatureCelsius.rounded())) °C</p>" } ?? ""
+            let outdoor = record.outdoor.map { snapshot -> String in
+                if let temperature = snapshot.temperatureCelsius, snapshot.weatherCode != nil {
+                    return "<p>\(escape(snapshot.placeName)) · \(Int(temperature.rounded())) °C</p>"
+                }
+                return "<p>\(escape(snapshot.placeName))</p>"
+            } ?? ""
             let favorite = record.isFavorite ? " · " + language.text("已收藏", "Favorite") : ""
             return "<article><time>\(date)</time><h2>\(escape(record.displayMood.label(language) + favorite))</h2><p>\(labels)</p><p class=\"note\">\(escape(record.note))</p>\(outdoor)<div class=\"photos\">\(photos)</div>\(audio)\(video)</article>"
         }.joined(separator: "\n")

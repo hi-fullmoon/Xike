@@ -109,4 +109,46 @@ final class AndroidBackupInteropTests: XCTestCase {
         XCTAssertEqual(afterUndo.count, loaded.count)
         XCTAssertTrue(afterUndo.first { $0.id == incoming.id }?.note == edit.note)
     }
+
+    func testDecodesPlaceOnlyOutdoorSnapshotAndAudioWithoutMimeType() throws {
+        let json = """
+        {
+          "id": "entry-place-only",
+          "createdAt": 1764201600000,
+          "mood": "NEUTRAL",
+          "moodScaleVersion": 1,
+          "note": "仅记录地点",
+          "imageFileNames": [],
+          "audio": {
+            "fileName": "voice.m4a",
+            "durationMillis": 4200
+          },
+          "outdoor": {
+            "placeName": "杭州",
+            "capturedAt": 1764201600000,
+            "fullPlaceName": "浙江省杭州市西湖区",
+            "locationSource": "manual"
+          },
+          "feelings": [],
+          "labels": [],
+          "isFavorite": false
+        }
+        """
+        let decoded = try JSONDecoder().decode(JournalRecord.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.audio?.mimeType, "audio/mp4")
+        XCTAssertEqual(decoded.outdoor?.placeName, "杭州")
+        XCTAssertEqual(decoded.outdoor?.fullPlaceName, "浙江省杭州市西湖区")
+        XCTAssertEqual(decoded.outdoor?.locationSource, "manual")
+        XCTAssertNil(decoded.outdoor?.temperatureCelsius)
+        XCTAssertNil(decoded.outdoor?.weatherCode)
+        XCTAssertNil(decoded.outdoor?.source)
+        XCTAssertFalse(decoded.outdoor?.hasWeather ?? true)
+
+        let reencoded = try JSONEncoder().encode(decoded)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: reencoded) as? [String: Any])
+        let outdoor = try XCTUnwrap(object["outdoor"] as? [String: Any])
+        XCTAssertNil(outdoor["temperatureCelsius"])
+        XCTAssertNil(outdoor["weatherCode"])
+        XCTAssertNil(outdoor["source"])
+    }
 }
