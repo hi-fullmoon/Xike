@@ -54,7 +54,16 @@ internal object AutoBackupStorage {
     }
 
     fun create(context: Context, directory: String, name: String): Uri {
-        require(File(name).name == name)
+        require(
+            name.isNotBlank() &&
+                name != "." &&
+                name != ".." &&
+                !name.startsWith('.') &&
+                '/' !in name &&
+                '\\' !in name &&
+                name.none { it == '\u0000' || it.isISOControl() } &&
+                File(name).name == name
+        )
         requireWritable(context, directory)
         val mimeType = if (name.endsWith(".zip")) "application/zip" else "application/octet-stream"
         if (directory != DEFAULT_AUTO_BACKUP_DIRECTORY) {

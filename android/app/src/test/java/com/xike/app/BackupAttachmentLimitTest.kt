@@ -1,11 +1,18 @@
 package com.xike.app
 
 import com.xike.app.data.BackupValidationException
+import com.xike.app.data.JournalEntry
+import com.xike.app.data.Mood
 import com.xike.app.data.copyAttachmentTo
+import com.xike.app.data.model.safeVideoName
+import com.xike.app.media.isSafeAudioFileName
+import com.xike.app.media.isSafeImageFileName
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupAttachmentLimitTest {
@@ -53,5 +60,32 @@ class BackupAttachmentLimitTest {
             }
         }
         assertEquals(0, output.size())
+    }
+
+    @Test
+    fun `attachment file name validation rejects dot segments and control characters`() {
+        val unsafeNames =
+            listOf(".", "..", ".hidden.jpg", "a/b.jpg", "a\\b.jpg", "a:b.jpg", "a\u0000b.jpg", " ")
+        unsafeNames.forEach { name ->
+            assertFalse("image should reject $name", isSafeImageFileName(name))
+            assertFalse("video should reject $name", safeVideoName(name))
+            assertFalse("audio should reject $name", isSafeAudioFileName(name))
+        }
+        assertTrue(isSafeImageFileName("photo-1.jpg"))
+        assertTrue(safeVideoName("video-1.mp4"))
+        assertTrue(isSafeAudioFileName("voice-1.m4a"))
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupHtml.render(
+                listOf(
+                    JournalEntry(
+                        createdAt = 1_700_000_000_000L,
+                        mood = Mood.CALM,
+                        tags = emptyList(),
+                        note = "",
+                        imageFileNames = listOf(".."),
+                    )
+                )
+            )
+        }
     }
 }

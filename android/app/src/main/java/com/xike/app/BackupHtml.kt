@@ -220,8 +220,20 @@ internal object BackupHtml {
         )
     }
 
-    private fun mediaUrl(directory: String, fileName: String): String =
-        escape(URI(null, null, "$directory/$fileName", null).toASCIIString())
+    private fun mediaUrl(directory: String, fileName: String): String {
+        require(
+            fileName.isNotBlank() &&
+                fileName != "." &&
+                fileName != ".." &&
+                !fileName.startsWith('.') &&
+                '/' !in fileName &&
+                '\\' !in fileName &&
+                fileName.none { it == '\u0000' || it.isISOControl() }
+        ) {
+            localizedText("附件文件名无效。")
+        }
+        return escape(URI(null, null, "$directory/$fileName", null).toASCIIString())
+    }
 
     private fun escape(value: String): String =
         buildString(value.length) {

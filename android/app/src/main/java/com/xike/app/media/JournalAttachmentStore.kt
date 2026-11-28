@@ -24,9 +24,14 @@ internal const val MAX_BACKUP_AUDIO_BYTES = 1024L * 1024L * 1024L
 internal fun isSafeImageFileName(fileName: String): Boolean =
     fileName.isNotBlank() &&
         fileName.length <= MAX_FILE_NAME_LENGTH &&
+        fileName != "." &&
+        fileName != ".." &&
+        !fileName.startsWith('.') &&
         File(fileName).name == fileName &&
         !fileName.contains('/') &&
-        !fileName.contains('\\')
+        !fileName.contains('\\') &&
+        !fileName.contains(':') &&
+        fileName.none { it == '\u0000' || it.isISOControl() }
 
 internal fun isSafeAudioFileName(fileName: String): Boolean =
     isSafeImageFileName(fileName) && (fileName.endsWith(".xike-audio") || fileName.endsWith(".m4a"))
@@ -157,6 +162,13 @@ internal class JournalAttachmentStore(
         totalName: String,
         totalLimit: Long,
     ) {
+        val parent = requireNotNull(target.parentFile) { localizedText("附件存储路径无效。") }
+        require(
+            isSafeImageFileName(target.name) &&
+                target.canonicalFile.parentFile == parent.canonicalFile
+        ) {
+            localizedText("附件文件名无效。")
+        }
         runCatching {
             encryptedFile(target).openFileOutput().buffered().use { output ->
                 input.copyAttachmentTo(

@@ -59,8 +59,13 @@ internal val videoExtensions =
 internal fun safeVideoName(name: String): Boolean =
     name.isNotBlank() &&
         name.length <= 160 &&
+        name != "." &&
+        name != ".." &&
+        !name.startsWith('.') &&
         File(name).name == name &&
         '/' !in name &&
-        '\\' !in name
+        '\\' !in name &&
+        ':' !in name &&
+        name.none { it == '\u0000' || it.isISOControl() }
 
 internal data class VideoEditDraft(val originalFileName: String?, val video: JournalVideo?)
