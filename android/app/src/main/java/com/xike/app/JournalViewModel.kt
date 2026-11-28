@@ -77,7 +77,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             currentDraft = { draft },
             currentDraftGeneration = { draftGeneration },
             savingDraft = { isDraftSaving },
-            saveDraft = ::persistDraft,
+            saveDraft = { updated, reportError -> persistDraft(updated, reportError) },
             awaitDraftPersistence = ::awaitDraftPersistence,
             imageInUse = { editOperations.imageInUse(it) },
             onDataError = { dataError = it },
@@ -164,6 +164,14 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
 
     var isDraftSaving by mutableStateOf(false)
         private set
+
+    var pendingUndoDeleteEntryId by mutableStateOf<String?>(null)
+        private set
+
+    private var pendingUndoDeleteJob: Job? = null
+
+    private val isRestoreBusy: Boolean
+        get() = backupRestoreState.operation != null
 
     private val backupOperations =
         JournalBackupOperations(
@@ -433,7 +441,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateDraftNote(note: String) {
-        if (!requireDraftReady()) return
+        if (isDraftSaving || !requireDraftReady()) return
         draft =
             draft
                 .copy(
@@ -726,7 +734,8 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     fun removeDraftAudio() = draftMediaOperations.removeDraftAudio()
 
     fun discardDraft() {
-        if (isDraftSaving || pendingDraftAudio != null || isDraftVideoSaving) return
+        if (isDraftSaving || isRestoreBusy || pendingDraftAudio != null || isDraftVideoSaving)
+            return
         val discardedDraft = draft
         if (persistDraft(JournalDraft())) {
             draftGeneration++
@@ -781,6 +790,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                 return@withContext Result.failure(
                     IllegalStateException(tr("正在保存，请稍候。", "Saving. Please wait."))
                 )
+            if (isRestoreBusy)
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        tr("请等待当前操作完成。", "Please wait for the current operation to finish.")
+                    )
+                )
             if (isDraftImageResultPending)
                 return@withContext Result.failure(
                     IllegalStateException(
@@ -820,43 +835,48 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope
                 .async {
                     try {
-                        val result =
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    if (submission != null) {
-                                        check(
-                                            draftStore.saveIfCurrent(
-                                                submission,
-                                                requireNotNull(submissionRevision),
-                                            )
-                                        ) {
-                                            localizedText("草稿已发生变化，请重新保存。")
+                        mediaMutationMutex.withLock {
+                            val result =
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (submission != null) {
+                                            check(
+                                                draftStore.saveIfCurrent(
+                                                    submission,
+                                                    requireNotNull(submissionRevision),
+                                                )
+                                            ) {
+                                                localizedText("草稿已发生变化，请重新保存。")
+                                            }
                                         }
+                                        store.add(
+                                            entry,
+                                            imageUris,
+                                            refreshEntries = false,
+                                            submittedDraft = submittedDraft,
+                                        )
                                     }
-                                    store.add(
-                                        entry,
-                                        imageUris,
-                                        refreshEntries = false,
-                                        submittedDraft = submittedDraft,
+                                }
+                            result
+                                .onSuccess {
+                                    clearDraftAfterSave(savedDraft)
+                                    reportOperation(
+                                        if (savedDraft.recordedAt == null)
+                                            localizedText("这一刻，已经好好收下了")
+                                        else localizedText("那一刻，已经好好收下了")
                                     )
                                 }
-                            }
-                        result
-                            .onSuccess {
-                                clearDraftAfterSave(savedDraft)
-                                reportOperation(
-                                    if (savedDraft.recordedAt == null) localizedText("这一刻，已经好好收下了")
-                                    else localizedText("那一刻，已经好好收下了")
-                                )
-                            }
-                            .onFailure {
-                                if (submission != null && draft == savedDraft) draft = submission
-                                reportOperation(
-                                    it.message ?: localizedText("保存失败，请重试"),
-                                    isError = true,
-                                )
-                            }
-                        result.map {}
+                                .onFailure {
+                                    if (submission != null && draft == savedDraft) {
+                                        draft = submission
+                                    }
+                                    reportOperation(
+                                        it.message ?: localizedText("保存失败，请重试"),
+                                        isError = true,
+                                    )
+                                }
+                            result.map {}
+                        }
                     } finally {
                         isDraftSaving = false
                     }
@@ -894,12 +914,29 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     suspend fun delete(entry: JournalEntry): Result<Unit> =
         viewModelScope
             .async {
+                val previousPendingId = pendingUndoDeleteEntryId
+                if (previousPendingId != null && previousPendingId != entry.id) {
+                    pendingUndoDeleteJob?.cancel()
+                    pendingUndoDeleteJob = null
+                    pendingUndoDeleteEntryId = null
+                    withContext(Dispatchers.IO) {
+                        runCatching { store.finalizeDelete(previousPendingId) }
+                    }
+                }
                 val result =
                     withContext(Dispatchers.IO) {
                         runCatching { store.delete(entry.id, refreshEntries = false) }
                     }
                 result.onSuccess {
                     dataError = null
+                    pendingUndoDeleteJob?.cancel()
+                    pendingUndoDeleteEntryId = entry.id
+                    pendingUndoDeleteJob = viewModelScope.launch {
+                        delay(12_000L)
+                        if (pendingUndoDeleteEntryId == entry.id) {
+                            finalizeDelete(entry.id)
+                        }
+                    }
                 }
                 result.map {}
             }
@@ -908,21 +945,35 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     suspend fun undoDelete(entryId: String): Result<Unit> =
         viewModelScope
             .async {
+                if (pendingUndoDeleteEntryId == entryId) {
+                    pendingUndoDeleteJob?.cancel()
+                    pendingUndoDeleteJob = null
+                }
                 val result =
                     withContext(Dispatchers.IO) {
                         runCatching { store.undoDelete(entryId, refreshEntries = false) }
                     }
                 result.onSuccess {
                     dataError = null
+                    if (pendingUndoDeleteEntryId == entryId) {
+                        pendingUndoDeleteEntryId = null
+                    }
                 }
                 result.map {}
             }
             .await()
 
     suspend fun finalizeDelete(entryId: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching { store.finalizeDelete(entryId) }
-        }
+        viewModelScope
+            .async {
+                if (pendingUndoDeleteEntryId == entryId) {
+                    pendingUndoDeleteJob?.cancel()
+                    pendingUndoDeleteJob = null
+                    pendingUndoDeleteEntryId = null
+                }
+                withContext(Dispatchers.IO) { runCatching { store.finalizeDelete(entryId) } }
+            }
+            .await()
 
     suspend fun search(
         query: JournalSearchQuery,
@@ -1017,8 +1068,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelPendingDraftVideo() = draftMediaOperations.cancelPendingDraftVideo()
 
-    private fun persistDraft(updated: JournalDraft, reportError: Boolean = true): Boolean {
-        if (!requireDraftReady(reportError)) return false
+    private fun persistDraft(
+        updated: JournalDraft,
+        reportError: Boolean = true,
+        allowWhileSaving: Boolean = false,
+    ): Boolean {
+        if ((!allowWhileSaving && isDraftSaving) || !requireDraftReady(reportError)) return false
         val normalized =
             updated.copy(updatedAt = System.currentTimeMillis(), submissionId = null).normalized()
         draft = normalized
@@ -1065,7 +1120,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         draftGeneration++
         val currentDraft = draft
         if (currentDraft == savedDraft) {
-            persistDraft(JournalDraft())
+            persistDraft(JournalDraft(), allowWhileSaving = true)
             if (!awaitDraftPersistence()) return
         }
         draftMediaOperations.releaseSavedImages(savedDraft)

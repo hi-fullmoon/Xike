@@ -172,12 +172,16 @@ class AppLockSessionStateTest {
     @Test
     fun deviceLockInvalidatesAuthenticationStartedBeforeIt() {
         LockAuthentication.entries.forEach { action ->
-            val state = AppLockSessionState()
+            var canceled = 0
+            val state = AppLockSessionState().apply { onCancelAuthentication = { canceled++ } }
             state.beginAuthentication(action)
             assertTrue(state.isCurrentAuthentication())
 
             state.recordDeviceLocked()
             assertFalse(state.isCurrentAuthentication())
+            assertFalse(state.authenticationInProgress)
+            assertEquals(null, state.authenticationAction)
+            assertEquals(1, canceled)
             assertTrue(state.isAppLocked)
         }
     }

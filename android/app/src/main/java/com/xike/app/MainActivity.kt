@@ -92,6 +92,11 @@ class MainActivity : FragmentActivity() {
         refreshLockMonitor()
         refreshAuthenticationAvailability()
         createBiometricPrompt()
+        lockSession.onCancelAuthentication = {
+            if (::biometricPrompt.isInitialized) {
+                runCatching { biometricPrompt.cancelAuthentication() }
+            }
+        }
 
         enableEdgeToEdge(
             statusBarStyle =
@@ -297,6 +302,7 @@ class MainActivity : FragmentActivity() {
                             onUpdate = journalViewModel::update,
                             onSetFavorite = journalViewModel::setFavorite,
                             onDelete = journalViewModel::delete,
+                            pendingUndoDeleteEntryId = journalViewModel.pendingUndoDeleteEntryId,
                             onUndoDelete = journalViewModel::undoDelete,
                             onFinalizeDelete = journalViewModel::finalizeDelete,
                             onSearch = journalViewModel::search,
@@ -394,13 +400,26 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         openedJournalViewModel?.flushDraft()
-        if (!isChangingConfigurations && !lockSession.systemActivityInProgress) {
-            openedJournalViewModel?.onAppBackgrounded()
-        }
-        if (appLockEnabled && !isChangingConfigurations) {
-            lockSession.recordBackgrounded(SystemClock.elapsedRealtime())
+        if (!isChangingConfigurations) {
+            // Only cancel an in-flight prompt when the device slept or locked; DEVICE_CREDENTIAL
+            // launches a full-screen activity that stops MainActivity while the device stays
+            // unlocked.
+            if (!isDeviceInteractiveAndUnlocked()) {
+                lockSession.cancelAuthentication()
+            }
+            if (!lockSession.systemActivityInProgress) {
+                openedJournalViewModel?.onAppBackgrounded()
+            }
+            if (appLockEnabled) {
+                lockSession.recordBackgrounded(SystemClock.elapsedRealtime())
+            }
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        lockSession.onCancelAuthentication = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -477,19 +496,22 @@ class MainActivity : FragmentActivity() {
         }
 
         lockSession.beginAuthentication(action)
-        biometricPrompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle(
-                    when (action) {
-                        LockAuthentication.UNLOCK -> localizedText("解锁息刻")
-                        LockAuthentication.ENABLE -> localizedText("开启应用锁")
-                        LockAuthentication.DISABLE -> localizedText("关闭应用锁")
-                    }
-                )
-                .setSubtitle(localizedText("使用面容、指纹或设备密码验证身份"))
-                .setAllowedAuthenticators(allowedAuthenticators)
-                .build()
-        )
+        runCatching {
+            biometricPrompt.authenticate(
+                BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(
+                        when (action) {
+                            LockAuthentication.UNLOCK -> localizedText("解锁息刻")
+                            LockAuthentication.ENABLE -> localizedText("开启应用锁")
+                            LockAuthentication.DISABLE -> localizedText("关闭应用锁")
+                        }
+                    )
+                    .setSubtitle(localizedText("使用面容、指纹或设备密码验证身份"))
+                    .setAllowedAuthenticators(allowedAuthenticators)
+                    .build()
+            )
+        }
+            .onFailure { lockSession.cancelAuthentication() }
     }
 
     private fun changeAppLock(enabled: Boolean) {

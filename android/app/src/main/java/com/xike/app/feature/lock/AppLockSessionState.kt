@@ -23,6 +23,7 @@ class AppLockSessionState : ViewModel() {
     internal var systemActivityInProgress = false
     internal var authenticationAction: LockAuthentication? = null
     internal var pendingAuthenticationAfterEnrollment: LockAuthentication? = null
+    internal var onCancelAuthentication: (() -> Unit)? = null
     private var systemActivityMonitor: SystemActivityLockMonitor? = null
     private var deviceLockRevision = 0L
     private var authenticationDeviceLockRevision = 0L
@@ -35,6 +36,13 @@ class AppLockSessionState : ViewModel() {
         authenticationAction = action
         authenticationDeviceLockRevision = deviceLockRevision
         authenticationInProgress = true
+    }
+
+    internal fun cancelAuthentication() {
+        val wasInProgress = authenticationInProgress
+        authenticationInProgress = false
+        authenticationAction = null
+        if (wasInProgress) onCancelAuthentication?.invoke()
     }
 
     internal fun isCurrentAuthentication(): Boolean =
@@ -125,6 +133,7 @@ class AppLockSessionState : ViewModel() {
 
     internal fun recordDeviceLocked() {
         deviceLockRevision += 1
+        cancelAuthentication()
         systemActivityMonitor?.stopWatching()
         systemActivityInProgress = false
         isAppLocked = true

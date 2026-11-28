@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +87,7 @@ internal fun XikeApp(
     onUpdate: suspend (JournalEntry, List<String>, List<Uri>) -> Result<JournalEntry>,
     onSetFavorite: (suspend (String, Boolean) -> Result<JournalEntry>)? = null,
     onDelete: suspend (JournalEntry) -> Result<Unit>,
+    pendingUndoDeleteEntryId: String? = null,
     onUndoDelete: suspend (String) -> Result<Unit>,
     onFinalizeDelete: suspend (String) -> Result<Unit>,
     onSearch: suspend (JournalSearchQuery, Int, Int) -> Result<JournalSearchPage>,
@@ -140,6 +143,40 @@ internal fun XikeApp(
         onPreviewBackup = onPreviewBackup,
         onUndoRestore = onUndoRestore,
     ) { onExport, onImport, onUndoRestore, snackbarHostState ->
+        LaunchedEffect(pendingUndoDeleteEntryId) {
+            val entryId = pendingUndoDeleteEntryId ?: return@LaunchedEffect
+            val snackbarResult =
+                snackbarHostState.showSnackbar(
+                    message = localizedText("记录已删除"),
+                    actionLabel = localizedText("撤销"),
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                )
+            when (snackbarResult) {
+                SnackbarResult.ActionPerformed -> {
+                    onUndoDelete(entryId)
+                        .onSuccess {
+                            XikeNotice.makeText(
+                                    context,
+                                    localizedText("记录已恢复"),
+                                    XikeNotice.LENGTH_SHORT,
+                                )
+                                .show()
+                        }
+                        .onFailure { error ->
+                            XikeNotice.makeText(
+                                    context,
+                                    error.message ?: localizedText("撤销删除失败"),
+                                    XikeNotice.LENGTH_LONG,
+                                )
+                                .show()
+                        }
+                }
+                SnackbarResult.Dismissed -> {
+                    onFinalizeDelete(entryId)
+                }
+            }
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -232,6 +269,7 @@ internal fun XikeApp(
                             onDelete = onDelete,
                             onUndoDelete = onUndoDelete,
                             onFinalizeDelete = onFinalizeDelete,
+                            managedUndoDelete = true,
                             openImage = openImage,
                             openAudio = openAudio,
                         )

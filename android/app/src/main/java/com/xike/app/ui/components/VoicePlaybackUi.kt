@@ -83,7 +83,10 @@ import java.io.InputStream
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -109,6 +112,7 @@ internal fun VoicePlaybackCard(
     val scope = rememberCoroutineScope()
     var player by remember(audio.fileName) { mutableStateOf<MediaPlayer?>(null) }
     var tempFile by remember(audio.fileName) { mutableStateOf<File?>(null) }
+    var prepareJob by remember(audio.fileName) { mutableStateOf<Job?>(null) }
     var isPreparing by remember(audio.fileName) { mutableStateOf(false) }
     var isPlaying by remember(audio.fileName) { mutableStateOf(false) }
     var position by remember(audio.fileName) { mutableLongStateOf(0L) }
@@ -116,6 +120,7 @@ internal fun VoicePlaybackCard(
     var seekPosition by remember(audio.fileName) { mutableFloatStateOf(0f) }
     var playbackError by remember(audio.fileName) { mutableStateOf<String?>(null) }
     val playbackOwner = remember(audio.fileName) { Any() }
+    val playbackGeneration = remember(audio.fileName) { java.util.concurrent.atomic.AtomicLong(0L) }
     val disposed = remember(audio.fileName) { java.util.concurrent.atomic.AtomicBoolean(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
 
@@ -147,13 +152,23 @@ internal fun VoicePlaybackCard(
         return granted
     }
 
+    fun deleteTempFileAsync(file: File?) {
+        if (file == null) return
+        CoroutineScope(Dispatchers.IO).launch { runCatching { file.delete() } }
+    }
+
     fun releasePlayer() {
-        player?.release()
+        playbackGeneration.incrementAndGet()
+        prepareJob?.cancel()
+        prepareJob = null
+        runCatching { player?.release() }
         journalPlayback.release(playbackOwner)
         player = null
         isPlaying = false
-        tempFile?.delete()
+        isPreparing = false
+        val staleFile = tempFile
         tempFile = null
+        deleteTempFileAsync(staleFile)
     }
 
     fun togglePlayback() {
@@ -176,12 +191,14 @@ internal fun VoicePlaybackCard(
         }
         if (isPreparing) return
         if (!claimPlayback()) return
+        val generation = playbackGeneration.incrementAndGet()
         isPreparing = true
         playbackError = null
-        scope.launch {
+        prepareJob = scope.launch {
             var openedFile: File? = null
-            runCatching {
-                val preparedFile =
+            var createdPlayer: MediaPlayer? = null
+            try {
+                val (preparedFile, preparedPlayer) =
                     withContext(Dispatchers.IO) {
                         val target = File.createTempFile("xike-playback-", ".m4a", context.cacheDir)
                         openedFile = target
@@ -189,24 +206,40 @@ internal fun VoicePlaybackCard(
                             openAudio(audio.fileName)?.use { input ->
                                 target.outputStream().use(input::copyTo)
                             } ?: error(localizedText("录音文件不可用。"))
-                            target
+                            val mediaPlayer = MediaPlayer()
+                            createdPlayer = mediaPlayer
+                            mediaPlayer.setAudioAttributes(playbackAttributes)
+                            FileInputStream(target).use { source ->
+                                mediaPlayer.setDataSource(source.fd)
+                            }
+                            target to mediaPlayer
                         } catch (error: Throwable) {
-                            target.delete()
+                            runCatching { createdPlayer?.release() }
+                            createdPlayer = null
+                            runCatching { target.delete() }
                             throw error
                         }
                     }
-                if (disposed.get()) return@runCatching
+                if (disposed.get() || playbackGeneration.get() != generation) {
+                    runCatching { preparedPlayer.release() }
+                    createdPlayer = null
+                    deleteTempFileAsync(preparedFile)
+                    return@launch
+                }
                 tempFile = preparedFile
-                val preparedPlayer = MediaPlayer()
                 player = preparedPlayer
+                createdPlayer = null
                 preparedPlayer.apply {
-                    setAudioAttributes(playbackAttributes)
-                    FileInputStream(preparedFile).use { source ->
-                        setDataSource(source.fd)
-                    }
                     setOnPreparedListener {
-                        preparedFile.delete()
-                        tempFile = null
+                        deleteTempFileAsync(preparedFile)
+                        if (tempFile === preparedFile) tempFile = null
+                        if (
+                            disposed.get() ||
+                                playbackGeneration.get() != generation ||
+                                player !== preparedPlayer
+                        ) {
+                            return@setOnPreparedListener
+                        }
                         isPreparing = false
                         runCatching {
                             if (position > 0L)
@@ -227,32 +260,52 @@ internal fun VoicePlaybackCard(
                             }
                     }
                     setOnCompletionListener {
+                        if (
+                            disposed.get() ||
+                                playbackGeneration.get() != generation ||
+                                player !== preparedPlayer
+                        ) {
+                            return@setOnCompletionListener
+                        }
                         isPlaying = false
                         position = 0L
                         journalPlayback.release(playbackOwner)
-                        seekTo(0)
+                        runCatching { seekTo(0) }
                     }
                     setOnErrorListener { _, _, _ ->
+                        if (
+                            disposed.get() ||
+                                playbackGeneration.get() != generation ||
+                                player !== preparedPlayer
+                        ) {
+                            return@setOnErrorListener true
+                        }
                         releasePlayer()
-                        isPreparing = false
                         playbackError = localizedText("暂时无法播放这段录音。")
                         true
                     }
                     prepareAsync()
                 }
-            }
-                .onFailure {
+            } catch (error: CancellationException) {
+                runCatching { createdPlayer?.release() }
+                if (tempFile !== openedFile) deleteTempFileAsync(openedFile)
+                throw error
+            } catch (_: Throwable) {
+                runCatching { createdPlayer?.release() }
+                if (playbackGeneration.get() == generation) {
                     releasePlayer()
                     if (!disposed.get()) playbackError = localizedText("暂时无法播放这段录音。")
-                    isPreparing = false
                 }
-            if (tempFile !== openedFile) openedFile?.delete()
+                if (tempFile !== openedFile) deleteTempFileAsync(openedFile)
+            }
         }
     }
 
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
-            if (!isSeeking) position = player?.currentPosition?.toLong() ?: 0L
+            if (!isSeeking) {
+                position = runCatching { player?.currentPosition?.toLong() }.getOrNull() ?: 0L
+            }
             delay(200)
         }
     }
@@ -338,7 +391,7 @@ internal fun VoicePlaybackCard(
                             },
                             onValueChangeFinished = {
                                 position = seekPosition.toLong()
-                                player?.seekTo(position.toInt())
+                                runCatching { player?.seekTo(position.toInt()) }
                                 isSeeking = false
                             },
                             valueRange = 0f..audio.durationMillis.coerceAtLeast(1L).toFloat(),
@@ -393,6 +446,7 @@ internal fun VoicePlaybackCard(
                         if (onReplace != null && !hasTopEndReplace) {
                             TextButton(
                                 shape = XikeShapes.button,
+                                enabled = !isPreparing,
                                 onClick = {
                                     releasePlayer()
                                     onReplace()
@@ -408,6 +462,7 @@ internal fun VoicePlaybackCard(
                             if (showDeleteLabel) {
                                 TextButton(
                                     shape = XikeShapes.button,
+                                    enabled = !isPreparing,
                                     onClick = {
                                         releasePlayer()
                                         onDelete()
@@ -417,10 +472,11 @@ internal fun VoicePlaybackCard(
                                 }
                             } else
                                 IconButton(
+                                    enabled = !isPreparing,
                                     onClick = {
                                         releasePlayer()
                                         onDelete()
-                                    }
+                                    },
                                 ) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
@@ -506,6 +562,7 @@ internal fun VoicePlaybackCard(
                 }
                 if (!useActionMenu && hasTopEndReplace) {
                     IconButton(
+                        enabled = !isPreparing,
                         onClick = {
                             releasePlayer()
                             onReplace?.invoke()
@@ -529,6 +586,7 @@ internal fun VoicePlaybackCard(
                 }
                 if (!useActionMenu && hasTopEndDelete) {
                     IconButton(
+                        enabled = !isPreparing,
                         onClick = {
                             releasePlayer()
                             onDelete()

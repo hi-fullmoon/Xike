@@ -466,8 +466,11 @@ internal fun OutdoorContextSheet(
             searchError = null
             hasSearched = true
             searchJob = scope.launch {
+                val currentJob = coroutineContext[Job]
                 try {
-                    onSearchCities(trimmed)
+                    val result = onSearchCities(trimmed)
+                    if (searchJob !== currentJob) return@launch
+                    result
                         .onSuccess { results ->
                             candidates = results
                             if (results.isEmpty()) {
@@ -488,7 +491,7 @@ internal fun OutdoorContextSheet(
                                     )
                         }
                 } finally {
-                    isSearching = false
+                    if (searchJob === currentJob) isSearching = false
                 }
             }
         }

@@ -100,11 +100,15 @@ internal class JournalDraftMediaOperations(
         discardedDraft.imageUriStrings
             .mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
             .forEach(::releaseDraftImageAccess)
-        discardedDraft.audio?.fileName?.let { fileName ->
-            scope.launch(Dispatchers.IO) { store.deleteUnreferencedAudio(fileName) }
-        }
-        discardedDraft.video?.let { video ->
-            scope.launch(Dispatchers.IO) { store.deleteUnreferencedVideo(video) }
+        val audioFileName = discardedDraft.audio?.fileName
+        val video = discardedDraft.video
+        if (audioFileName != null || video != null) {
+            launchMediaMutation {
+                withContext(Dispatchers.IO) {
+                    audioFileName?.let(store::deleteUnreferencedAudio)
+                    video?.let(store::deleteUnreferencedVideo)
+                }
+            }
         }
         discardedDraft.pendingVideoUri?.let { releaseVideoAccess(Uri.parse(it)) }
     }
@@ -184,7 +188,7 @@ internal class JournalDraftMediaOperations(
     }
 
     fun removeDraftImage(uriString: String) {
-        if (uriString !in draft.imageUriStrings) return
+        if (isDraftSaving || uriString !in draft.imageUriStrings) return
         if (persistDraft(draft.copy(imageUriStrings = draft.imageUriStrings - uriString))) {
             scope.launch {
                 if (awaitDraftPersistence())
@@ -194,8 +198,8 @@ internal class JournalDraftMediaOperations(
     }
 
     fun queueDraftAudio(source: File, durationMillis: Long) {
-        if (pendingDraftAudio != null) {
-            source.delete()
+        if (isDraftSaving || pendingDraftAudio != null) {
+            scope.launch(Dispatchers.IO) { source.delete() }
             return
         }
         val pending = PendingDraftAudio(durationMillis, draftGeneration, source = source)
@@ -361,9 +365,10 @@ internal class JournalDraftMediaOperations(
     }
 
     fun removeDraftAudio() {
+        if (isDraftSaving) return
         val removed = draft.audio ?: return
         if (persistDraft(draft.copy(audio = null))) {
-            scope.launch {
+            launchMediaMutation {
                 if (awaitDraftPersistence())
                     withContext(Dispatchers.IO) { store.deleteUnreferencedAudio(removed.fileName) }
             }
@@ -390,7 +395,7 @@ internal class JournalDraftMediaOperations(
     }
 
     fun queueDraftVideo(uri: Uri): Boolean {
-        if (isDraftVideoSaving) return false
+        if (isDraftSaving || isDraftVideoSaving) return false
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -434,13 +439,15 @@ internal class JournalDraftMediaOperations(
     }
 
     fun removeDraftVideo() {
-        if (isDraftVideoSaving) return
+        if (isDraftSaving || isDraftVideoSaving) return
         val previous = draft.video
         val pending = draft.pendingVideoUri
         if (persistDraft(draft.copy(video = null, pendingVideoUri = null))) {
-            scope.launch {
+            launchMediaMutation {
                 if (awaitDraftPersistence()) {
-                    previous?.let(::releaseVideo)
+                    if (previous != null) {
+                        withContext(Dispatchers.IO) { store.deleteUnreferencedVideo(previous) }
+                    }
                     pending?.let { releaseVideoAccess(Uri.parse(it)) }
                 }
             }

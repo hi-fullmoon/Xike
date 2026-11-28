@@ -482,8 +482,10 @@ private fun VideoPlayerDialog(video: JournalVideo, onDismiss: () -> Unit) {
     val playbackOwner = remember(player) { Any() }
     val accessibility = LocalAccessibilityManager.current
     val nativeAccessibility =
-        LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE)
-            as android.view.accessibility.AccessibilityManager
+        remember(context) {
+            context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE)
+                as android.view.accessibility.AccessibilityManager
+        }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val playbackAttributes =
         remember(player) { playbackAudioAttributes(AudioAttributes.CONTENT_TYPE_MOVIE) }
@@ -543,14 +545,22 @@ private fun VideoPlayerDialog(video: JournalVideo, onDismiss: () -> Unit) {
         onDispose {
             disposed.set(true)
             lifecycle.removeObserver(observer)
-            player.release()
+            runCatching { player.release() }
             journalPlayback.release(playbackOwner)
-            source?.close()
+            val activeSource = source
+            source = null
+            if (activeSource != null) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { activeSource.close() }
+                }
+            }
         }
     }
     LaunchedEffect(ready, playing) {
         while (ready && playing) {
-            if (!dragging) position = player.currentPosition.toFloat()
+            if (!dragging) {
+                runCatching { player.currentPosition.toFloat() }.onSuccess { position = it }
+            }
             delay(250)
         }
     }
@@ -592,82 +602,85 @@ private fun VideoPlayerDialog(video: JournalVideo, onDismiss: () -> Unit) {
                                         override fun surfaceCreated(holder: SurfaceHolder) {
                                             if (disposed.get()) return
                                             surfaceAvailable = true
-                                            player.setDisplay(holder)
+                                            runCatching { player.setDisplay(holder) }
                                             if (!ready && !preparing && error == null) {
                                                 preparing = true
                                                 scope.launch {
                                                     var opened: MediaDataSource? = null
                                                     try {
-                                                        runCatching {
-                                                            withContext(Dispatchers.IO) {
-                                                                opened = services.source(video)
-                                                            }
-                                                            if (disposed.get()) return@runCatching
-                                                            source = opened
-                                                            player.setAudioAttributes(
-                                                                playbackAttributes
-                                                            )
-                                                            player.setDataSource(
-                                                                requireNotNull(opened)
-                                                            )
-                                                            player.setOnPreparedListener {
-                                                                if (!disposed.get()) {
-                                                                    preparing = false
-                                                                    ready = true
-                                                                    aspect =
-                                                                        if (it.videoHeight > 0)
-                                                                            it.videoWidth
-                                                                                .toFloat() /
-                                                                                it.videoHeight
-                                                                        else aspect
-                                                                    if (
-                                                                        journalPlayback.owns(
-                                                                            playbackOwner
-                                                                        )
-                                                                    )
-                                                                        startPlayback()
-                                                                }
-                                                            }
-                                                            player.setOnCompletionListener {
-                                                                playing = false
-                                                                position =
-                                                                    video.durationMillis.toFloat()
-                                                                controlsVisible = true
-                                                                journalPlayback.release(
-                                                                    playbackOwner
-                                                                )
-                                                            }
-                                                            player.setOnErrorListener { _, _, _ ->
-                                                                journalPlayback.release(
-                                                                    playbackOwner
-                                                                )
-                                                                error =
-                                                                    tr(
-                                                                        "视频无法播放，文件或编码可能不受支持。",
-                                                                        "Unable to play this video. Its file or encoding may be unsupported.",
-                                                                    )
-                                                                ready = false
-                                                                preparing = false
-                                                                playing = false
-                                                                controlsVisible = true
-                                                                true
-                                                            }
-                                                            player.prepareAsync()
+                                                        withContext(Dispatchers.IO) {
+                                                            opened = services.source(video)
                                                         }
-                                                            .onFailure {
-                                                                journalPlayback.release(
-                                                                    playbackOwner
-                                                                )
+                                                        if (disposed.get()) return@launch
+                                                        source = opened
+                                                        player.setAudioAttributes(
+                                                            playbackAttributes
+                                                        )
+                                                        player.setDataSource(requireNotNull(opened))
+                                                        player.setOnPreparedListener {
+                                                            if (!disposed.get()) {
                                                                 preparing = false
-                                                                if (!disposed.get())
-                                                                    error =
-                                                                        tr(
-                                                                            "视频暂时无法读取，原文件已保留。",
-                                                                            "Unable to read the video. The original file is preserved.",
-                                                                        )
+                                                                ready = true
+                                                                aspect =
+                                                                    if (it.videoHeight > 0)
+                                                                        it.videoWidth.toFloat() /
+                                                                            it.videoHeight
+                                                                    else aspect
+                                                                if (
+                                                                    journalPlayback.owns(
+                                                                        playbackOwner
+                                                                    )
+                                                                )
+                                                                    startPlayback()
                                                             }
+                                                        }
+                                                        player.setOnCompletionListener {
+                                                            if (disposed.get())
+                                                                return@setOnCompletionListener
+                                                            playing = false
+                                                            position =
+                                                                video.durationMillis.toFloat()
+                                                            controlsVisible = true
+                                                            journalPlayback.release(playbackOwner)
+                                                        }
+                                                        player.setOnErrorListener { _, _, _ ->
+                                                            if (disposed.get())
+                                                                return@setOnErrorListener true
+                                                            journalPlayback.release(playbackOwner)
+                                                            error =
+                                                                tr(
+                                                                    "视频无法播放，文件或编码可能不受支持。",
+                                                                    "Unable to play this video. Its file or encoding may be unsupported.",
+                                                                )
+                                                            ready = false
+                                                            preparing = false
+                                                            playing = false
+                                                            controlsVisible = true
+                                                            true
+                                                        }
+                                                        player.prepareAsync()
+                                                    } catch (
+                                                        error:
+                                                            kotlinx.coroutines.CancellationException) {
+                                                        throw error
+                                                    } catch (_: Throwable) {
+                                                        journalPlayback.release(playbackOwner)
+                                                        preparing = false
+                                                        if (!disposed.get())
+                                                            error =
+                                                                tr(
+                                                                    "视频暂时无法读取，原文件已保留。",
+                                                                    "Unable to read the video. The original file is preserved.",
+                                                                )
                                                     } finally {
-                                                        if (source !== opened) opened?.close()
+                                                        if (source !== opened && opened != null) {
+                                                            withContext(
+                                                                kotlinx.coroutines.NonCancellable +
+                                                                    Dispatchers.IO
+                                                            ) {
+                                                                runCatching { opened.close() }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

@@ -150,6 +150,7 @@ fun JournalArchiveScreen(
     libraryState: JournalLibraryState = JournalLibraryState(totalCount = entries.size),
     onReadError: (String) -> Unit = {},
     onSetFavorite: (suspend (String, Boolean) -> Result<JournalEntry>)? = null,
+    managedUndoDelete: Boolean = false,
 ) {
     val today = LocalDate.now()
     val context = LocalContext.current
@@ -720,8 +721,7 @@ fun JournalArchiveScreen(
                                 editEntry = null
                             }
                             deleteCandidate = null
-                            var deleteWasUndone = false
-                            try {
+                            if (!managedUndoDelete) {
                                 val snackbarResult =
                                     snackbarHostState.showSnackbar(
                                         message = localizedText("记录已删除"),
@@ -729,29 +729,29 @@ fun JournalArchiveScreen(
                                         withDismissAction = true,
                                         duration = SnackbarDuration.Long,
                                     )
-                                if (snackbarResult == SnackbarResult.ActionPerformed) {
-                                    onUndoDelete(entry.id)
-                                        .onSuccess {
-                                            deleteWasUndone = true
-                                            XikeNotice.makeText(
-                                                    context,
-                                                    localizedText("记录已恢复"),
-                                                    XikeNotice.LENGTH_SHORT,
-                                                )
-                                                .show()
-                                        }
-                                        .onFailure { error ->
-                                            XikeNotice.makeText(
-                                                    context,
-                                                    error.message ?: localizedText("撤销删除失败"),
-                                                    XikeNotice.LENGTH_LONG,
-                                                )
-                                                .show()
-                                        }
-                                }
-                            } finally {
-                                if (!deleteWasUndone) {
-                                    withContext(NonCancellable) { onFinalizeDelete(entry.id) }
+                                when (snackbarResult) {
+                                    SnackbarResult.ActionPerformed -> {
+                                        onUndoDelete(entry.id)
+                                            .onSuccess {
+                                                XikeNotice.makeText(
+                                                        context,
+                                                        localizedText("记录已恢复"),
+                                                        XikeNotice.LENGTH_SHORT,
+                                                    )
+                                                    .show()
+                                            }
+                                            .onFailure { error ->
+                                                XikeNotice.makeText(
+                                                        context,
+                                                        error.message ?: localizedText("撤销删除失败"),
+                                                        XikeNotice.LENGTH_LONG,
+                                                    )
+                                                    .show()
+                                            }
+                                    }
+                                    SnackbarResult.Dismissed -> {
+                                        onFinalizeDelete(entry.id)
+                                    }
                                 }
                             }
                         }
