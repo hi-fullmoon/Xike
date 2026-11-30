@@ -18,17 +18,18 @@ import com.xike.app.data.model.LocationSource
 import com.xike.app.data.model.MAX_PLACE_NAME_LENGTH
 import com.xike.app.data.model.OutdoorSnapshot
 import com.xike.app.localizedText
-import java.net.URL
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -42,20 +43,28 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 internal suspend fun <Candidate, Value : Any> firstNonNullResult(
     candidates: List<Candidate>,
     timeoutMillis: Long? = null,
+    graceAfterFirstMillis: Long? = null,
     isPreferred: (Value) -> Boolean = { true },
     isBetter: (Value, Value) -> Boolean = { _, _ -> false },
     request: suspend (Candidate) -> Value?,
 ): Value? {
     if (candidates.isEmpty()) return null
     return supervisorScope {
+        val scope = this
         val result = CompletableDeferred<Unit>()
         val best = AtomicReference<Value?>(null)
         val remaining = AtomicInteger(candidates.size)
+        val graceStarted = AtomicBoolean(false)
         candidates.forEach { candidate ->
             launch {
                 try {
@@ -72,7 +81,18 @@ internal suspend fun <Candidate, Value : Any> firstNonNullResult(
                             if (previous == null || isBetter(resolved, previous)) resolved
                             else previous
                         }
-                        if (isPreferred(resolved)) result.complete(Unit)
+                        if (isPreferred(resolved)) {
+                            result.complete(Unit)
+                        } else if (
+                            graceAfterFirstMillis != null &&
+                                graceAfterFirstMillis > 0L &&
+                                graceStarted.compareAndSet(false, true)
+                        ) {
+                            scope.launch {
+                                delay(graceAfterFirstMillis)
+                                result.complete(Unit)
+                            }
+                        }
                     }
                 } finally {
                     if (remaining.decrementAndGet() == 0) result.complete(Unit)
@@ -419,12 +439,17 @@ internal class OutdoorContextRepository(
             throw OutdoorContextException(localizedText("系统定位尚未开启，也可以手动选择城市。"))
         }
 
-        val providers =
-            listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER).filter { provider
-                ->
-                LocationManagerCompat.hasProvider(locationManager, provider) &&
-                    runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+        val candidateProviders = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
             }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+        }
+        val providers = candidateProviders.filter { provider ->
+            LocationManagerCompat.hasProvider(locationManager, provider) &&
+                runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+        }
         if (providers.isEmpty()) {
             throw OutdoorContextException(localizedText("暂时找不到可用的定位服务，也可以手动选择城市。"))
         }
@@ -438,24 +463,45 @@ internal class OutdoorContextRepository(
             firstNonNullResult(
                 providers,
                 timeoutMillis = LOCATION_TIMEOUT_MILLIS,
+                graceAfterFirstMillis = LOCATION_CONVERGENCE_GRACE_MILLIS,
                 isPreferred = { !precise || it.accuracy <= PREFERRED_ACCURACY_METERS },
                 isBetter = { candidate, previous -> candidate.accuracy < previous.accuracy },
             ) { provider ->
                 requestCurrentLocation(provider)?.takeIf { candidate ->
-                    val ageNanos =
-                        SystemClock.elapsedRealtimeNanos() - candidate.elapsedRealtimeNanos
-                    ageNanos in 0..MAX_LOCATION_AGE_NANOS &&
-                        candidate.hasAccuracy() &&
-                        candidate.accuracy.isFinite() &&
-                        candidate.accuracy >= 0 &&
-                        candidate.latitude.isFinite() &&
-                        candidate.latitude in -90.0..90.0 &&
-                        candidate.longitude.isFinite() &&
-                        candidate.longitude in -180.0..180.0
+                    isUsableLocation(candidate, MAX_LOCATION_AGE_NANOS)
                 }
-            }
+            } ?: lastKnownFallbackLocation(providers)
         if (location != null) return location
         throw OutdoorContextException(localizedText("暂时无法取得当前位置，请稍后重试或手动选择城市。"))
+    }
+
+    private fun isUsableLocation(candidate: Location, maxAgeNanos: Long): Boolean {
+        val ageNanos = SystemClock.elapsedRealtimeNanos() - candidate.elapsedRealtimeNanos
+        return ageNanos in 0..maxAgeNanos &&
+            candidate.hasAccuracy() &&
+            candidate.accuracy.isFinite() &&
+            candidate.accuracy >= 0 &&
+            candidate.latitude.isFinite() &&
+            candidate.latitude in -90.0..90.0 &&
+            candidate.longitude.isFinite() &&
+            candidate.longitude in -180.0..180.0
+    }
+
+    private fun lastKnownFallbackLocation(providers: List<String>): Location? {
+        if (
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+        return providers
+            .mapNotNull { provider ->
+                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+            }
+            .filter { candidate -> isUsableLocation(candidate, FALLBACK_LAST_KNOWN_AGE_NANOS) }
+            .minByOrNull { it.accuracy }
     }
 
     private suspend fun requestCurrentLocation(provider: String): Location? =
@@ -487,32 +533,41 @@ internal class OutdoorContextRepository(
         }
 
     private suspend fun reverseGeocode(location: Location): PlaceLabel? {
-        if (!Geocoder.isPresent()) return null
         val locale = AppLocale.locale
-        val address =
-            withTimeoutOrNull(NETWORK_TIMEOUT_MILLIS.toLong()) {
-                geocodeAddress(location, locale)
-            } ?: return null
-        val includeStreet = canIncludeStreet(location)
-        val fullLabel = address.asPlaceLabel(includeStreet) ?: return null
-        val label =
-            listOf(
-                    address.locality,
-                    address.subAdminArea,
-                    address.subLocality,
-                    address.thoroughfare.takeIf { includeStreet },
-                )
-                .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
-                .distinct()
-                .joinToString(" · ")
-                .ifBlank {
-                    address.adminArea?.takeIf(String::isNotBlank)
-                        ?: address.countryName
-                        ?: fullLabel
+        if (Geocoder.isPresent()) {
+            val address =
+                withTimeoutOrNull(NETWORK_TIMEOUT_MILLIS.toLong()) {
+                    geocodeAddress(location, locale)
                 }
-        return withContext(Dispatchers.Default) {
-            PlaceLabel(localizePlaceName(label, locale), localizePlaceName(fullLabel, locale))
+            if (address != null) {
+                val includeStreet = canIncludeStreet(location)
+                val fullLabel = address.asPlaceLabel(includeStreet)
+                if (fullLabel != null) {
+                    val label =
+                        formatReverseGeocodedShortLabel(
+                            adminArea = address.adminArea,
+                            locality = address.locality,
+                            subAdminArea = address.subAdminArea,
+                            subLocality = address.subLocality,
+                            thoroughfare = address.thoroughfare.takeIf { includeStreet },
+                            countryName = address.countryName,
+                            fullLabel = fullLabel,
+                        )
+                    return withContext(Dispatchers.Default) {
+                        PlaceLabel(
+                            localizePlaceName(label, locale),
+                            localizePlaceName(fullLabel, locale),
+                        )
+                    }
+                }
+            }
         }
+        val offline =
+            withContext(Dispatchers.IO) {
+                OfflinePlaceIndex.load(appContext)
+                    .nearest(location.latitude, location.longitude, locale)
+            } ?: return null
+        return PlaceLabel(offline.label, offline.fullLabel)
     }
 
     private fun canIncludeStreet(location: Location): Boolean =
@@ -597,10 +652,16 @@ internal class OutdoorContextRepository(
         latitude: Double,
         longitude: Double,
     ): RawWeather {
+        val cacheKey = formatWeatherCacheKey(latitude, longitude)
+        weatherCache.get(cacheKey)?.let {
+            return it
+        }
         var lastError: Exception? = null
         repeat(WEATHER_MAX_ATTEMPTS) { attempt ->
             try {
-                return fetchRawWeather(latitude, longitude)
+                val weather = fetchRawWeather(latitude, longitude)
+                weatherCache.put(cacheKey, weather)
+                return weather
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -639,12 +700,24 @@ internal class OutdoorContextRepository(
             RawWeather(temperatureCelsius = temperature, weatherCode = weatherCode)
         }
 
-    private fun searchCity(query: String): OutdoorCityCandidate =
+    private suspend fun searchCity(query: String): OutdoorCityCandidate =
         fetchCityCandidates(query).firstOrNull()
             ?: throw OutdoorContextException(localizedText("没有找到这个城市，请换一种写法。"))
 
-    private fun fetchCityCandidates(query: String): List<OutdoorCityCandidate> {
+    private suspend fun fetchCityCandidates(query: String): List<OutdoorCityCandidate> {
         val locale = AppLocale.locale
+        val local = OfflinePlaceIndex.load(appContext).search(query, locale)
+        if (local.isNotEmpty()) return local
+        val primary = queryCityCandidates(query, locale)
+        if (primary.isNotEmpty()) return primary
+        val fallback = fallbackCitySearchQuery(query) ?: return emptyList()
+        return queryCityCandidates(fallback, locale)
+    }
+
+    private suspend fun queryCityCandidates(
+        query: String,
+        locale: Locale,
+    ): List<OutdoorCityCandidate> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.toString())
         val response =
             requestJson(
@@ -653,33 +726,57 @@ internal class OutdoorContextRepository(
         return parseOutdoorCityCandidates(response, query, locale)
     }
 
-    private fun requestJson(url: String): JSONObject {
-        val connection =
-            (URL(url).openConnection() as HttpsURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = NETWORK_TIMEOUT_MILLIS
-                readTimeout = NETWORK_TIMEOUT_MILLIS
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "Xike/${BuildConfig.VERSION_NAME}")
-            }
-        return try {
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                throw OutdoorContextException(localizedText("天气服务暂时不可用，请稍后重试。"))
-            }
-            val payload =
-                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            JSONObject(payload)
-        } catch (error: OutdoorContextException) {
-            throw error
-        } catch (error: Exception) {
-            throw OutdoorContextException(localizedText("无法连接天气服务，请检查网络后重试。"), error)
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private suspend fun requestJson(url: String): JSONObject =
+        suspendCancellableCoroutine { continuation ->
+            val request =
+                Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Xike/${BuildConfig.VERSION_NAME}")
+                    .build()
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!continuation.isActive) return
+                        continuation.resumeWithException(
+                            OutdoorContextException(
+                                localizedText("无法连接天气服务，请检查网络后重试。"),
+                                e,
+                            )
+                        )
+                    }
 
-    private data class RawWeather(
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val json = response.use { res ->
+                                if (!res.isSuccessful) {
+                                    throw OutdoorContextException(localizedText("天气服务暂时不可用，请稍后重试。"))
+                                }
+                                val payload = res.body?.string().orEmpty()
+                                JSONObject(payload)
+                            }
+                            if (continuation.isActive) continuation.resume(json)
+                        } catch (error: OutdoorContextException) {
+                            if (continuation.isActive) continuation.resumeWithException(error)
+                        } catch (error: Exception) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(
+                                    OutdoorContextException(
+                                        localizedText("无法连接天气服务，请检查网络后重试。"),
+                                        error,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+    internal data class RawWeather(
         val temperatureCelsius: Double,
         val weatherCode: Int,
     )
@@ -688,11 +785,24 @@ internal class OutdoorContextRepository(
 
     private companion object {
         const val LOCATION_TIMEOUT_MILLIS = 12_000L
+        const val LOCATION_CONVERGENCE_GRACE_MILLIS = 2_500L
         const val NETWORK_TIMEOUT_MILLIS = 10_000
         const val WEATHER_MAX_ATTEMPTS = 2
         const val WEATHER_RETRY_DELAY_MILLIS = 800L
+        const val WEATHER_CACHE_TTL_MILLIS = 10 * 60_000L
         const val MAX_LOCATION_AGE_NANOS = 120_000_000_000L
+        const val FALLBACK_LAST_KNOWN_AGE_NANOS = 300_000_000_000L
         const val PREFERRED_ACCURACY_METERS = 100f
+        val weatherCache = InMemoryWeatherCache<RawWeather>(ttlMillis = WEATHER_CACHE_TTL_MILLIS)
+        val httpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .cache(null)
+                .connectTimeout(NETWORK_TIMEOUT_MILLIS.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(NETWORK_TIMEOUT_MILLIS.toLong(), TimeUnit.MILLISECONDS)
+                .callTimeout((NETWORK_TIMEOUT_MILLIS + 2_000).toLong(), TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
         val legacyGeocoderExecutor =
             ThreadPoolExecutor(
                 0,
@@ -703,6 +813,115 @@ internal class OutdoorContextRepository(
                 { task -> Thread(task, "xike-geocoder").apply { isDaemon = true } },
             )
     }
+}
+
+internal fun formatWeatherCacheKey(latitude: Double, longitude: Double): String {
+    val lat = ((latitude * 100.0).roundToLong() / 100.0).let { if (it == 0.0) 0.0 else it }
+    val lon = ((longitude * 100.0).roundToLong() / 100.0).let { if (it == 0.0) 0.0 else it }
+    return String.format(Locale.US, "%.2f,%.2f", lat, lon)
+}
+
+internal class InMemoryWeatherCache<Value : Any>(
+    private val ttlMillis: Long,
+    private val maxEntries: Int = 16,
+    private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private data class Entry<Value>(val value: Value, val storedAtMillis: Long)
+
+    private val lock = Any()
+    private val entries = LinkedHashMap<String, Entry<Value>>(maxEntries + 1, 0.75f, true)
+
+    fun get(key: String): Value? =
+        synchronized(lock) {
+            val now = clockMillis()
+            val entry = entries[key] ?: return null
+            val age = now - entry.storedAtMillis
+            if (age < 0L || age >= ttlMillis) {
+                entries.remove(key)
+                return null
+            }
+            entry.value
+        }
+
+    fun put(key: String, value: Value) {
+        synchronized(lock) {
+            val now = clockMillis()
+            val iterator = entries.entries.iterator()
+            while (iterator.hasNext()) {
+                val age = now - iterator.next().value.storedAtMillis
+                if (age < 0L || age >= ttlMillis) iterator.remove()
+            }
+            entries[key] = Entry(value, now)
+            while (entries.size > maxEntries) {
+                val eldest = entries.entries.firstOrNull() ?: break
+                entries.remove(eldest.key)
+            }
+        }
+    }
+}
+
+private fun normalizeMunicipalityKey(value: String): String =
+    when (val stripped = value.removeSuffix("市")) {
+        "北京",
+        "上海",
+        "天津",
+        "重庆" -> stripped
+        else ->
+            when (value.lowercase(Locale.US).removeSuffix(" municipality").trim()) {
+                "beijing",
+                "shanghai",
+                "tianjin",
+                "chongqing" -> value.lowercase(Locale.US).removeSuffix(" municipality").trim()
+                else -> value
+            }
+    }
+
+private fun isChineseMunicipality(value: String?): Boolean {
+    val trimmed = value?.trim()?.takeIf(String::isNotBlank) ?: return false
+    val zh = trimmed.removeSuffix("市")
+    if (zh == "北京" || zh == "上海" || zh == "天津" || zh == "重庆") return true
+    val en = trimmed.lowercase(Locale.US).removeSuffix(" municipality").trim()
+    return en == "beijing" || en == "shanghai" || en == "tianjin" || en == "chongqing"
+}
+
+internal fun formatReverseGeocodedShortLabel(
+    adminArea: String?,
+    locality: String?,
+    subAdminArea: String?,
+    subLocality: String?,
+    thoroughfare: String?,
+    countryName: String?,
+    fullLabel: String,
+): String {
+    val municipalityAdmin = adminArea?.takeIf {
+        locality.isNullOrBlank() && isChineseMunicipality(it)
+    }
+    return listOf(municipalityAdmin, locality, subAdminArea, subLocality, thoroughfare)
+        .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+        .distinctBy(::normalizeMunicipalityKey)
+        .joinToString(" · ")
+        .ifBlank {
+            adminArea?.trim()?.takeIf(String::isNotBlank)
+                ?: countryName?.trim()?.takeIf(String::isNotBlank)
+                ?: fullLabel
+        }
+}
+
+private val CHINESE_ADMIN_SUFFIXES = listOf("特别行政区", "自治区", "自治州", "地区", "新区", "市", "省", "区", "县")
+
+internal fun fallbackCitySearchQuery(query: String): String? {
+    val trimmed = query.trim()
+    if (trimmed.length <= 2) return null
+    if (trimmed.none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) {
+        return null
+    }
+    for (suffix in CHINESE_ADMIN_SUFFIXES) {
+        if (trimmed.endsWith(suffix)) {
+            val stripped = trimmed.removeSuffix(suffix).trim()
+            if (stripped.length >= 2 && stripped != trimmed) return stripped
+        }
+    }
+    return null
 }
 
 private fun Address.asPlaceLabel(includeStreet: Boolean): String? {
@@ -717,15 +936,7 @@ private fun Address.asPlaceLabel(includeStreet: Boolean): String? {
     val regions =
         listOf(countryName, adminArea, locality, subAdminArea, subLocality)
             .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
-            .distinctBy {
-                when (it.removeSuffix("市")) {
-                    "北京",
-                    "上海",
-                    "天津",
-                    "重庆" -> it.removeSuffix("市")
-                    else -> it
-                }
-            }
+            .distinctBy(::normalizeMunicipalityKey)
     val street =
         if (includeStreet) listOfNotNull(thoroughfare, subThoroughfare, premises, postalCode)
         else emptyList()

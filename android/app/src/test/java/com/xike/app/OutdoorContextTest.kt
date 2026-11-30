@@ -7,11 +7,18 @@ import com.xike.app.data.model.LocationSource
 import com.xike.app.data.model.OutdoorSnapshot
 import com.xike.app.data.model.retainOutdoorForEditedTime
 import com.xike.app.feature.moment.suggestedCityQuery
+import com.xike.app.outdoor.InMemoryWeatherCache
+import com.xike.app.outdoor.OfflinePlaceIndex
 import com.xike.app.outdoor.coarseRetryCoordinates
+import com.xike.app.outdoor.fallbackCitySearchQuery
 import com.xike.app.outdoor.firstNonNullResult
+import com.xike.app.outdoor.formatReverseGeocodedShortLabel
+import com.xike.app.outdoor.formatWeatherCacheKey
 import com.xike.app.outdoor.locationSourceName
 import com.xike.app.outdoor.parseOutdoorCityCandidates
 import com.xike.app.outdoor.placeOnlySnapshot
+import java.io.File
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -303,5 +310,179 @@ class OutdoorContextTest {
         assertEquals("Beijing · China", candidates[0].subtitle)
         assertEquals("Beijing · Chaoyang", candidates[0].fullLabel)
         assertEquals("Liaoning · China", candidates[1].subtitle)
+    }
+
+    @Test
+    fun `grace window finishes early with best result and cancels slower provider`() = runBlocking {
+        var slowCancelled = false
+        val result =
+            withTimeout(1_000L) {
+                firstNonNullResult(
+                    listOf(220, null),
+                    timeoutMillis = 5_000L,
+                    graceAfterFirstMillis = 60L,
+                    isPreferred = { it <= 100 },
+                    isBetter = { candidate, previous -> candidate < previous },
+                ) { value ->
+                    if (value == null) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            slowCancelled = true
+                        }
+                    } else {
+                        value
+                    }
+                }
+            }
+        assertEquals(220, result)
+        assertTrue(slowCancelled)
+    }
+
+    @Test
+    fun `grace window adopts preferred result arriving before deadline`() = runBlocking {
+        val result =
+            withTimeout(1_000L) {
+                firstNonNullResult(
+                    listOf(220, 35),
+                    timeoutMillis = 5_000L,
+                    graceAfterFirstMillis = 300L,
+                    isPreferred = { it <= 100 },
+                    isBetter = { candidate, previous -> candidate < previous },
+                ) { value ->
+                    if (value == 35) delay(30L)
+                    value
+                }
+            }
+        assertEquals(35, result)
+    }
+
+    @Test
+    fun `short label preserves Chinese municipality when locality is absent`() {
+        assertEquals(
+            "北京市 · 海淀区",
+            formatReverseGeocodedShortLabel(
+                adminArea = "北京市",
+                locality = null,
+                subAdminArea = null,
+                subLocality = "海淀区",
+                thoroughfare = null,
+                countryName = "中国",
+                fullLabel = "中国 · 北京市 · 海淀区",
+            ),
+        )
+        assertEquals(
+            "Beijing · Haidian",
+            formatReverseGeocodedShortLabel(
+                adminArea = "Beijing",
+                locality = "",
+                subAdminArea = null,
+                subLocality = "Haidian",
+                thoroughfare = null,
+                countryName = "China",
+                fullLabel = "China · Beijing · Haidian",
+            ),
+        )
+        assertEquals(
+            "杭州市 · 西湖区",
+            formatReverseGeocodedShortLabel(
+                adminArea = "浙江省",
+                locality = "杭州市",
+                subAdminArea = null,
+                subLocality = "西湖区",
+                thoroughfare = null,
+                countryName = "中国",
+                fullLabel = "中国 · 浙江省 · 杭州市 · 西湖区",
+            ),
+        )
+    }
+
+    @Test
+    fun `fallback city search query strips Chinese administrative suffixes safely`() {
+        assertEquals("杭州", fallbackCitySearchQuery("杭州市"))
+        assertEquals("北京", fallbackCitySearchQuery("北京市"))
+        assertEquals("浦东", fallbackCitySearchQuery("浦东新区"))
+        assertEquals("香港", fallbackCitySearchQuery("香港特别行政区"))
+        assertNull(fallbackCitySearchQuery("沙市"))
+        assertNull(fallbackCitySearchQuery("杭州"))
+        assertNull(fallbackCitySearchQuery("Hangzhou"))
+    }
+
+    @Test
+    fun `in-memory weather cache returns fresh entries expires stale ones and bounds size`() {
+        assertEquals("30.29,120.16", formatWeatherCacheKey(30.2936, 120.1614))
+        assertEquals("0.00,0.00", formatWeatherCacheKey(-0.001, -0.001))
+
+        var now = 1_000L
+        val cache = InMemoryWeatherCache<String>(ttlMillis = 100L, maxEntries = 2) { now }
+        cache.put("a", "clear")
+        cache.put("b", "cloudy")
+        assertEquals("clear", cache.get("a"))
+
+        // Access to "a" makes "b" the eldest entry.
+        cache.put("c", "rain")
+        assertNull(cache.get("b"))
+        assertEquals("clear", cache.get("a"))
+        assertEquals("rain", cache.get("c"))
+
+        now += 100L
+        assertNull(cache.get("a"))
+        assertNull(cache.get("c"))
+    }
+
+    @Test
+    fun `bundled offline place index resolves reverse geocoding and rejects open ocean`() {
+        val assetFile = File("src/main/assets/outdoor_places.tsv")
+        assertTrue("Expected bundled offline places asset", assetFile.isFile)
+        val places = assetFile.bufferedReader(StandardCharsets.UTF_8).use(OfflinePlaceIndex::parse)
+        assertTrue(places.size > 4_000)
+        val index = OfflinePlaceIndex(places)
+
+        val hangzhouZh = index.nearest(30.259, 120.130, Locale.SIMPLIFIED_CHINESE)!!
+        assertEquals("杭州 · 西湖区", hangzhouZh.label)
+        assertTrue(hangzhouZh.fullLabel.contains("杭州"))
+
+        val hangzhouEn = index.nearest(30.259, 120.130, Locale.ENGLISH)!!
+        assertTrue(hangzhouEn.label.contains("Hangzhou"))
+        assertTrue(hangzhouEn.label.contains("Xihu"))
+
+        val tokyoZh = index.nearest(35.659, 139.701, Locale.SIMPLIFIED_CHINESE)!!
+        assertEquals("东京", tokyoZh.label)
+
+        val tokyoEn = index.nearest(35.659, 139.701, Locale.ENGLISH)!!
+        assertEquals("Tokyo", tokyoEn.label)
+
+        assertNull(index.nearest(0.0, -160.0, Locale.SIMPLIFIED_CHINESE))
+    }
+
+    @Test
+    fun `bundled offline place index supports Chinese suffixes pinyin initials and English queries`() {
+        val assetFile = File("src/main/assets/outdoor_places.tsv")
+        val index =
+            OfflinePlaceIndex(
+                assetFile.bufferedReader(StandardCharsets.UTF_8).use(OfflinePlaceIndex::parse)
+            )
+
+        val hangzhouSuffixed = index.search("杭州市", Locale.SIMPLIFIED_CHINESE)
+        assertTrue(hangzhouSuffixed.isNotEmpty())
+        assertEquals("杭州", hangzhouSuffixed.first().name)
+
+        val hangzhouInitials = index.search("hz", Locale.SIMPLIFIED_CHINESE)
+        assertTrue(hangzhouInitials.any { it.name == "杭州" })
+
+        val chongqingPinyin = index.search("chongqing", Locale.SIMPLIFIED_CHINESE)
+        assertTrue(chongqingPinyin.isNotEmpty())
+        assertEquals("重庆", chongqingPinyin.first().name)
+
+        val beijingChaoyang = index.search("北京 朝阳", Locale.SIMPLIFIED_CHINESE)
+        assertTrue(beijingChaoyang.any { it.name == "北京 · 朝阳区" })
+
+        val hangzhouEn = index.search("Hangzhou", Locale.ENGLISH)
+        assertTrue(hangzhouEn.isNotEmpty())
+        assertEquals("Hangzhou", hangzhouEn.first().name)
+
+        // Unbundled English towns must not be hijacked by mid-word substring matches (e.g. New
+        // York).
+        assertTrue(index.search("York", Locale.ENGLISH).isEmpty())
     }
 }
