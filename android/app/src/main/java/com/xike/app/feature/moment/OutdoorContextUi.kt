@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -112,7 +114,6 @@ internal fun OutdoorContextBar(
                 modifier = Modifier.fillMaxWidth(),
                 shape = XikeShapes.card,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
                     modifier =
@@ -301,8 +302,6 @@ internal fun OutdoorContextBar(
                 modifier = Modifier.fillMaxWidth(),
                 shape = XikeShapes.card,
                 color = MaterialTheme.colorScheme.surface,
-                border =
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
             ) {
                 Column(
                     Modifier.fillMaxWidth()
@@ -361,11 +360,6 @@ internal fun OutdoorContextBar(
                         ),
                 shape = XikeShapes.card,
                 color = MaterialTheme.colorScheme.surface,
-                border =
-                    BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-                    ),
             ) {
                 Row(
                     modifier =
@@ -583,7 +577,7 @@ internal fun OutdoorContextSheet(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = XikeShapes.inner,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -635,45 +629,102 @@ internal fun OutdoorContextSheet(
                         },
                     style = MaterialTheme.typography.titleSmall,
                 )
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { updated ->
-                        query = updated.take(40)
-                        if (updated.isBlank()) {
-                            searchJob?.cancel()
-                            isSearching = false
-                            candidates = emptyList()
-                            searchError = null
-                            hasSearched = false
-                        }
-                    },
+                val searchInteractionSource = remember { MutableInteractionSource() }
+                val searchFocused by searchInteractionSource.collectIsFocusedAsState()
+                val searchBorderColor =
+                    if (searchFocused) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    }
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
                     shape = XikeShapes.inner,
-                    placeholder = {
-                        Text(
-                            if (isBackdated) {
-                                tr("例如：京都鸭川、家里书房", "e.g. Kyoto, Home study")
-                            } else {
-                                tr("例如：杭州、朝阳，或家里阳台", "e.g. Hangzhou, Home balcony")
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    leadingIcon = {
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, searchBorderColor),
+                ) {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(
+                                    start = 12.dp,
+                                    end = if (query.isNotBlank()) 4.dp else 12.dp,
+                                ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Icon(
                             if (isBackdated) Icons.Outlined.LocationOn else Icons.Outlined.Search,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                    trailingIcon = {
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { updated ->
+                                query = updated.take(40)
+                                if (updated.isBlank()) {
+                                    searchJob?.cancel()
+                                    isSearching = false
+                                    candidates = emptyList()
+                                    searchError = null
+                                    hasSearched = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+                            singleLine = true,
+                            interactionSource = searchInteractionSource,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    imeAction =
+                                        if (isBackdated) ImeAction.Done else ImeAction.Search
+                                ),
+                            keyboardActions =
+                                KeyboardActions(
+                                    onSearch = { triggerSearch() },
+                                    onDone = {
+                                        val trimmed = query.trim()
+                                        if (trimmed.isNotBlank() && enabled) {
+                                            searchJob?.cancel()
+                                            onSaveManualPlace(trimmed)
+                                            onDismiss()
+                                        }
+                                    },
+                                ),
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            if (isBackdated) {
+                                                tr("例如：京都鸭川、家里书房", "e.g. Kyoto, Home study")
+                                            } else {
+                                                tr(
+                                                    "例如：杭州、朝阳，或家里阳台",
+                                                    "e.g. Hangzhou, Home balcony",
+                                                )
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
                         if (!isBackdated && query.isNotBlank()) {
                             TextButton(
                                 onClick = triggerSearch,
                                 enabled = enabled && !isSearching,
                                 shape = XikeShapes.button,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             ) {
                                 Text(tr("搜索", "Search"))
                             }
@@ -693,24 +744,8 @@ internal fun OutdoorContextSheet(
                                 )
                             }
                         }
-                    },
-                    keyboardOptions =
-                        KeyboardOptions(
-                            imeAction = if (isBackdated) ImeAction.Done else ImeAction.Search
-                        ),
-                    keyboardActions =
-                        KeyboardActions(
-                            onSearch = { triggerSearch() },
-                            onDone = {
-                                val trimmed = query.trim()
-                                if (trimmed.isNotBlank() && enabled) {
-                                    searchJob?.cancel()
-                                    onSaveManualPlace(trimmed)
-                                    onDismiss()
-                                }
-                            },
-                        ),
-                )
+                    }
+                }
 
                 if (!isBackdated) {
                     Text(
@@ -823,8 +858,7 @@ internal fun OutdoorContextSheet(
                                 onDismiss()
                             },
                         shape = XikeShapes.inner,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Row(
                             modifier =
@@ -834,12 +868,6 @@ internal fun OutdoorContextSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     tr(
@@ -858,8 +886,14 @@ internal fun OutdoorContextSheet(
                             }
                             Text(
                                 tr("使用", "Use"),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
