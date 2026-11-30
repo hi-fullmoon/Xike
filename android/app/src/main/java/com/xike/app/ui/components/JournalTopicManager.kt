@@ -7,13 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -416,8 +414,6 @@ private fun TopicManagerFooter(
                     .then(if (stacked) Modifier.fillMaxWidth() else Modifier),
             shape = XikeShapes.button,
         ) {
-            Icon(Icons.Outlined.SwapVert, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
             Text(tr("排序", "Reorder"))
         }
     }
@@ -430,8 +426,6 @@ private fun TopicManagerFooter(
                 Modifier.testTag("topic-manager-add")
                     .then(if (stacked) Modifier.fillMaxWidth() else Modifier),
         ) {
-            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
             Text(tr("新增主题", "Add topic"))
         }
     }

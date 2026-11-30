@@ -229,7 +229,7 @@ struct SettingsScreen: View {
                             }
                         }.disabled(!model.preferences.lock)
                         if model.preferences.lock {
-                            Button(language.text("立即锁定", "Lock now"), systemImage: "lock") {
+                            Button(language.text("立即锁定", "Lock now")) {
                                 self.route = nil
                                 model.lockNow()
                                 Task { await model.promptForUnlockIfNeeded() }

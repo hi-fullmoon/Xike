@@ -450,12 +450,12 @@ struct JournalDetail: View {
                         XikeCard { PlaybackPanel(file: video.fileName, media: media, duration: video.durationMillis, video: true) }
                     }
                 }
-                Button(language.text("编辑记录", "Edit entry"), systemImage: "square.and.pencil") {
+                Button(language.text("编辑记录", "Edit entry")) {
                     model.beginEdit(record)
                     editing = true
                 }.frame(minHeight: 44)
-                Button(role: .destructive) { delete = true } label: {
-                    Label(language.text("删除记录", "Delete entry"), systemImage: "trash")
+                Button(language.text("删除记录", "Delete entry"), role: .destructive) {
+                    delete = true
                 }.frame(minHeight: 44)
             }
             .sheet(isPresented: $editing) { JournalComposer(model: model, editing: true).withEditorNavigation() }

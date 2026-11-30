@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -288,11 +287,9 @@ internal fun AiReviewConfirmation(
             shape = XikeShapes.button,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(
                 if (requestExpanded) tr("收起完整请求", "Hide full request")
-                else tr("查看完整请求", "View full request"),
-                modifier = Modifier.padding(start = 8.dp),
+                else tr("查看完整请求", "View full request")
             )
         }
         if (requestExpanded) {

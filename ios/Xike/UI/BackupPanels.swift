@@ -40,7 +40,7 @@ struct BackupPanel: View {
                         encrypted = true
                         prompt = .export
                     }.accessibilityIdentifier("export-backup")
-                    Button(language.text("导入备份", "Import backup"), systemImage: "square.and.arrow.down") {
+                    Button(language.text("导入备份", "Import backup")) {
                         picker = true
                     }.disabled(busy)
                         .frame(minHeight: 44)

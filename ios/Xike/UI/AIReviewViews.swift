@@ -160,7 +160,7 @@ struct AIReviewPanel: View {
                         .font(.footnote).foregroundStyle(palette.muted)
                 }
                 Toggle(language.text("包含日记文字", "Include journal text"), isOn: $includeNotes)
-                Button(language.text("配置 AI 服务", "Configure AI service"), systemImage: "gearshape") { configuring = true }
+                Button(language.text("配置 AI 服务", "Configure AI service")) { configuring = true }
                 XikeAction(title: language.text("预览发送内容", "Preview request"), enabled: settings.canPreview && !review.current.entries.isEmpty) {
                     do { preview = try AIReview.prepare(settings: settings, review: review, includeNotes: includeNotes, language: language) }
                     catch { feedback = model.message(for: error) }
@@ -189,7 +189,7 @@ struct AIReviewPanel: View {
                     }
                     Button(language.text("取消请求", "Cancel request")) { cancel() }
                 } else {
-                    Button(language.text("配置 AI 服务", "Configure AI service"), systemImage: "gearshape") { configuring = true }
+                    Button(language.text("配置 AI 服务", "Configure AI service")) { configuring = true }
                     XikeAction(title: language.text("同意并发送", "Agree and send"), enabled: settings.canSend) { send(preview) }
                     Button(language.text("返回修改范围", "Change scope")) { self.preview = nil; feedback = nil }
                 }

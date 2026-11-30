@@ -53,7 +53,7 @@ struct InsightsScreen: View {
                         }
                     }
                     XikeCard {
-                        Button(language.text("本地回顾", "Local review"), systemImage: "text.alignleft") { local = true }
+                        Button(language.text("本地回顾", "Local review")) { local = true }
                             .disabled(review.current.entries.isEmpty)
                             .accessibilityIdentifier("local-review")
                     }

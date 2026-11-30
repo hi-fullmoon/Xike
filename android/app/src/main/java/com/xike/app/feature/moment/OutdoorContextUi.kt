@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,8 +26,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.MyLocation
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -604,12 +600,6 @@ internal fun OutdoorContextSheet(
                             shape = XikeShapes.button,
                             elevation = xikeButtonElevation(),
                         ) {
-                            Icon(
-                                Icons.Outlined.MyLocation,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
                             Text(tr("使用当前位置获取", "Use current location"))
                         }
                         Text(
@@ -1003,12 +993,6 @@ private fun OutdoorSnapshotDetailsCard(
                         enabled = enabled,
                         shape = XikeShapes.button,
                     ) {
-                        Icon(
-                            Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
                         Text(tr("重试天气", "Retry weather"))
                     }
                 }
@@ -1018,12 +1002,6 @@ private fun OutdoorSnapshotDetailsCard(
                         enabled = enabled,
                         shape = XikeShapes.button,
                     ) {
-                        Icon(
-                            Icons.Outlined.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
                         Text(tr("刷新当前位置", "Refresh location"))
                     }
                 }
