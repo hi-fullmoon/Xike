@@ -67,7 +67,7 @@ import com.xike.app.outdoor.TripleTapGate
 import com.xike.app.outdoor.locationSourceName
 import com.xike.app.tr
 import com.xike.app.ui.components.OutdoorWeatherIcon
-import com.xike.app.ui.components.XikeIcons
+import com.xike.app.ui.theme.XikeContentCardPadding
 import com.xike.app.ui.theme.XikeContentMaxWidth
 import com.xike.app.ui.theme.XikeDialogCompactGap
 import com.xike.app.ui.theme.XikeDialogContentGap
@@ -118,10 +118,15 @@ internal fun OutdoorContextBar(
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            .heightIn(min = 68.dp)
+                            .padding(
+                                start = XikeContentCardPadding,
+                                end = (XikeContentCardPadding - 8.dp).coerceAtLeast(6.dp),
+                                top = 12.dp,
+                                bottom = 12.dp,
+                            ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     CircularProgressIndicator(
                         modifier =
@@ -161,8 +166,8 @@ internal fun OutdoorContextBar(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
                         Row(
                             modifier =
@@ -175,16 +180,16 @@ internal fun OutdoorContextBar(
                                         onClick = onOpenSheet,
                                     )
                                     .padding(
-                                        start = 12.dp,
-                                        top = 10.dp,
-                                        bottom = 10.dp,
+                                        start = XikeContentCardPadding,
+                                        top = 14.dp,
+                                        bottom = 14.dp,
                                         end = 4.dp,
                                     ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.padding(top = 1.dp).size(38.dp),
                                 shape = CircleShape,
                                 color =
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -207,12 +212,13 @@ internal fun OutdoorContextBar(
                                     }
                                 }
                             }
-                            Column(Modifier.weight(1f)) {
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
                                     snapshot.placeName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 val temperature = snapshot.temperatureCelsius
                                 val weatherCode = snapshot.weatherCode
@@ -222,7 +228,7 @@ internal fun OutdoorContextBar(
                                         weatherCode != null
                                 ) {
                                     FlowRow(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp),
                                         itemVerticalAlignment = Alignment.CenterVertically,
@@ -245,7 +251,6 @@ internal fun OutdoorContextBar(
                                         } else {
                                             tr("仅记录地点", "Place only")
                                         },
-                                        modifier = Modifier.padding(top = 2.dp),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -257,7 +262,7 @@ internal fun OutdoorContextBar(
                         IconButton(
                             onClick = onRemove,
                             enabled = enabled,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.padding(top = 10.dp, end = 4.dp).size(48.dp),
                         ) {
                             Icon(
                                 Icons.Outlined.Close,
@@ -271,7 +276,11 @@ internal fun OutdoorContextBar(
                         FlowRow(
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .padding(start = 14.dp, end = 10.dp, bottom = 8.dp),
+                                    .padding(
+                                        start = XikeContentCardPadding,
+                                        end = (XikeContentCardPadding - 6.dp).coerceAtLeast(8.dp),
+                                        bottom = 10.dp,
+                                    ),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
@@ -305,7 +314,12 @@ internal fun OutdoorContextBar(
             ) {
                 Column(
                     Modifier.fillMaxWidth()
-                        .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 6.dp)
+                        .padding(
+                            start = XikeContentCardPadding,
+                            end = (XikeContentCardPadding - 4.dp).coerceAtLeast(10.dp),
+                            top = 14.dp,
+                            bottom = 8.dp,
+                        )
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -364,50 +378,62 @@ internal fun OutdoorContextBar(
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .heightIn(min = 68.dp)
+                            .padding(horizontal = XikeContentCardPadding, vertical = 14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Surface(
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.padding(top = 1.dp).size(38.dp),
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (isBackdated) {
                                 Icon(
                                     Icons.Outlined.LocationOn,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             } else {
                                 OutdoorWeatherIcon(
                                     weatherCode = 1,
-                                    size = 16.dp,
+                                    size = 20.dp,
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
                     }
-                    Text(
-                        text =
-                            if (isBackdated) {
-                                tr("添加当时地点", "Add place for this moment")
-                            } else {
-                                tr("添加地点与天气", "Add location and weather")
-                            },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text =
+                                if (isBackdated) {
+                                    tr("添加当时地点", "Add place for this moment")
+                                } else {
+                                    tr("添加地点与天气", "Add location and weather")
+                                },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                if (isBackdated) {
+                                    tr("可选 · 仅记录当时地点", "Optional · Record place only")
+                                } else {
+                                    tr("可选 · 获取此刻位置或搜索城市", "Optional · Locate or search city")
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Icon(
-                        XikeIcons.Add,
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.align(Alignment.CenterVertically).size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -815,16 +841,12 @@ internal fun OutdoorContextSheet(
                                         Text(
                                             candidate.name,
                                             style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         if (candidate.subtitle.isNotBlank()) {
                                             Text(
                                                 candidate.subtitle,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -875,8 +897,6 @@ internal fun OutdoorContextSheet(
                                         "Save \"$trimmedQuery\" only",
                                     ),
                                     style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     tr("离线可用，不请求天气服务", "Works offline without weather"),
